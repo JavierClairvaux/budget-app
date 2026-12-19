@@ -8,6 +8,7 @@ import Transactions from './pages/Transactions'
 import Categories from './pages/Categories'
 import Budgets from './pages/Budgets'
 import IncomeGoals from './pages/IncomeGoals'
+import Import from './pages/Import'
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth()
@@ -28,6 +29,7 @@ export default function App() {
               <Route path="budgets" element={<Budgets />} />
               <Route path="income-goals" element={<IncomeGoals />} />
               <Route path="categories" element={<Categories />} />
+              <Route path="import" element={<Import />} />
             </Route>
           </Routes>
         </BrowserRouter>

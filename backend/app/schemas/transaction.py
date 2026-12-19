@@ -20,6 +20,7 @@ class TransactionOut(BaseModel):
     description: str
     date: date
     type: TransactionType
+    pending: bool = False
     user: UserOut
     category: Optional[CategoryOut] = None
 

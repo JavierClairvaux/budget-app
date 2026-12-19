@@ -7,6 +7,7 @@ import {
   TagIcon,
   ChartBarIcon,
   BanknotesIcon,
+  ArrowUpTrayIcon,
   ArrowRightStartOnRectangleIcon,
   SunIcon,
   MoonIcon,
@@ -18,6 +19,7 @@ const navItems = [
   { to: '/budgets', label: 'Budgets', icon: ChartBarIcon },
   { to: '/income-goals', label: 'Income', icon: BanknotesIcon },
   { to: '/categories', label: 'Categories', icon: TagIcon },
+  { to: '/import', label: 'Import', icon: ArrowUpTrayIcon },
 ]
 
 export default function Layout() {

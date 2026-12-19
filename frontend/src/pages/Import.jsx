@@ -1,0 +1,228 @@
+import { useEffect, useState } from 'react'
+import api from '../api/client'
+import { useAuth } from '../context/AuthContext'
+
+const card = 'bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm p-4'
+const inputCls = 'border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+const btn = 'px-3 py-2 rounded-lg text-sm font-medium transition disabled:opacity-50'
+const primary = `${btn} bg-indigo-600 hover:bg-indigo-700 text-white`
+const secondary = `${btn} bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600`
+const fmt = (n) => n.toLocaleString(undefined, { style: 'currency', currency: 'CAD' })
+const errMsg = (e) => e.response?.data?.detail || 'Something went wrong'
+
+function UploadTab({ onDone }) {
+  const [file, setFile] = useState(null)
+  const [result, setResult] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const send = async (path) => {
+    setBusy(true); setError('')
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await api.post(`/import/${path}`, fd)
+      setResult(r.data)
+      if (path === 'commit') onDone()
+    } catch (e) {
+      setError(errMsg(e)); setResult(null)
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className={`${card} space-y-3`}>
+        <p className="text-sm text-gray-600 dark:text-gray-400">
+          Upload the CSV downloaded from RBC online banking. Transfers between your own accounts are skipped,
+          account numbers are removed, and rows already imported are ignored.
+        </p>
+        <input
+          type="file" accept=".csv,text/csv"
+          onChange={(e) => { setFile(e.target.files[0] || null); setResult(null); setError('') }}
+          className="block w-full text-sm text-gray-600 dark:text-gray-300"
+        />
+        <button disabled={!file || busy} onClick={() => send('preview')} className={primary}>
+          {busy ? 'Working…' : 'Preview'}
+        </button>
+        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      </div>
+
+      {result && (
+        <div className={`${card} space-y-3`}>
+          <p className="text-sm font-medium text-gray-800 dark:text-gray-100">
+            {result.saved ? 'Imported' : 'Preview'}: {result.total} rows —{' '}
+            {result.matched} categorized, {result.pending} need a category,{' '}
+            {result.duplicate} already imported, {result.ignored} skipped
+          </p>
+          {result.errors.length > 0 && (
+            <ul className="text-xs text-red-600 dark:text-red-400 list-disc pl-5">
+              {result.errors.map((e) => <li key={e}>{e}</li>)}
+            </ul>
+          )}
+          {!result.saved && (
+            <button disabled={busy || result.matched + result.pending === 0} onClick={() => send('commit')} className={primary}>
+              Import {result.matched + result.pending} rows
+            </button>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <tbody>
+                {result.rows.map((r, i) => (
+                  <tr key={i} className={`border-t border-gray-100 dark:border-gray-700 ${r.status === 'duplicate' || r.status === 'ignored' ? 'opacity-50' : ''}`}>
+                    <td className="py-1.5 pr-2 whitespace-nowrap text-gray-500">{r.date}</td>
+                    <td className="py-1.5 pr-2 text-gray-800 dark:text-gray-100">{r.description}</td>
+                    <td className="py-1.5 pr-2 whitespace-nowrap text-right">{r.type === 'income' ? '+' : '-'}{fmt(r.amount)}</td>
+                    <td className="py-1.5 whitespace-nowrap text-gray-500">{r.category || r.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PendingTab({ onChange }) {
+  const { user } = useAuth()
+  const [groups, setGroups] = useState(null)
+  const [categories, setCategories] = useState([])
+  const [choice, setChoice] = useState({}) // key -> {category_id, remember, pattern}
+  const [error, setError] = useState('')
+  const key = (g) => `${g.type}|${g.description}`
+
+  const load = () => api.get('/transactions/pending').then((r) => { setGroups(r.data); onChange(r.data.length) })
+  useEffect(() => { load(); api.get('/categories').then((r) => setCategories(r.data)) }, [])
+
+  const set = (g, patch) => setChoice((c) => ({ ...c, [key(g)]: { remember: false, pattern: g.suggested_pattern, ...c[key(g)], ...patch } }))
+
+  const save = async (g) => {
+    const c = choice[key(g)]
+    setError('')
+    try {
+      await api.post('/transactions/pending/resolve', {
+        description: g.description, type: g.type, category_id: parseInt(c.category_id),
+        remember: !!c.remember, pattern: c.remember ? c.pattern : null,
+      })
+      load()
+    } catch (e) { setError(errMsg(e)) }
+  }
+
+  if (!groups) return null
+  if (groups.length === 0) return <p className="text-sm text-gray-500 dark:text-gray-400">Nothing pending — everything is categorized.</p>
+
+  return (
+    <div className="space-y-3">
+      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {groups.map((g) => {
+        const c = choice[key(g)] || {}
+        return (
+          <div key={key(g)} className={`${card} space-y-2`}>
+            <div className="flex justify-between gap-3">
+              <p className="font-medium text-sm text-gray-800 dark:text-gray-100">{g.description}</p>
+              <p className="text-sm whitespace-nowrap text-gray-600 dark:text-gray-300">
+                {g.count}× · {g.type === 'income' ? '+' : '-'}{fmt(g.total)}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 items-center">
+              <select value={c.category_id || ''} onChange={(e) => set(g, { category_id: e.target.value })} className={`${inputCls} flex-1 min-w-40`}>
+                <option value="">Choose category…</option>
+                {categories.filter((x) => x.type === g.type).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <button disabled={!c.category_id} onClick={() => save(g)} className={primary}>Save</button>
+            </div>
+            {user?.is_admin && (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+                  <input type="checkbox" checked={!!c.remember} onChange={(e) => set(g, { remember: e.target.checked })} />
+                  Remember this for future imports
+                </label>
+                {c.remember && (
+                  <input value={c.pattern ?? g.suggested_pattern} onChange={(e) => set(g, { pattern: e.target.value })}
+                    className={`${inputCls} w-full`} placeholder="Text to match" />
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function RulesTab() {
+  const { user } = useAuth()
+  const [rules, setRules] = useState([])
+  const [categories, setCategories] = useState([])
+  const [form, setForm] = useState({ pattern: '', category_id: '' })
+  const [msg, setMsg] = useState('')
+  const load = () => api.get('/rules').then((r) => setRules(r.data))
+  useEffect(() => { load(); api.get('/categories').then((r) => setCategories(r.data)) }, [])
+  const isAdmin = user?.is_admin
+
+  const run = async (fn) => { setMsg(''); try { await fn() } catch (e) { setMsg(errMsg(e)) } load() }
+  const add = (e) => { e.preventDefault(); run(async () => { await api.post('/rules', { pattern: form.pattern, category_id: parseInt(form.category_id) }); setForm({ pattern: '', category_id: '' }) }) }
+  const reset = (scope, label) => {
+    if (!window.confirm(label)) return
+    run(async () => { const r = await api.post('/rules/reset', { scope }); setMsg(`Removed ${r.data.deleted}, added ${r.data.created}`) })
+  }
+
+  return (
+    <div className="space-y-4">
+      {isAdmin && (
+        <form onSubmit={add} className={`${card} flex flex-wrap gap-2`}>
+          <input required minLength={3} value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })}
+            placeholder="Text to match, e.g. SAVE ON FOODS" className={`${inputCls} flex-1 min-w-40`} />
+          <select required value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} className={inputCls}>
+            <option value="">Category…</option>
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <button className={primary}>Add rule</button>
+        </form>
+      )}
+      {msg && <p className="text-sm text-gray-600 dark:text-gray-300">{msg}</p>}
+      <div className={`${card} divide-y divide-gray-100 dark:divide-gray-700`}>
+        {rules.map((r) => (
+          <div key={r.id} className="py-2 flex items-center gap-2 text-sm">
+            <span className="flex-1 min-w-0 truncate text-gray-800 dark:text-gray-100">{r.pattern}</span>
+            <span className="text-gray-500 dark:text-gray-400 whitespace-nowrap">{r.kind === 'ignore' ? 'skip on import' : `→ ${r.category?.name ?? '?'}`}</span>
+            <span className="text-xs text-gray-400 w-14 text-right">{r.source}</span>
+            {isAdmin && <button onClick={() => run(() => api.delete(`/rules/${r.id}`))} className="text-xs text-red-500 hover:underline">Delete</button>}
+          </div>
+        ))}
+        {rules.length === 0 && <p className="py-2 text-sm text-gray-500">No rules yet.</p>}
+      </div>
+      {isAdmin && (
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => reset('learned', 'Delete all remembered and manual rules? Existing transactions keep their categories.')} className={secondary}>Reset remembered rules</button>
+          <button onClick={() => reset('presets', 'Delete and re-create the built-in preset rules?')} className={secondary}>Reset presets</button>
+          <button onClick={() => run(async () => { const r = await api.post('/rules/apply-pending'); setMsg(`Categorized ${r.data.updated} pending rows`) })} className={secondary}>Re-apply to pending</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function Import() {
+  const [tab, setTab] = useState('upload')
+  const [pendingCount, setPendingCount] = useState(null)
+  const tabs = [['upload', 'Upload'], ['pending', `Pending${pendingCount ? ` (${pendingCount})` : ''}`], ['rules', 'Rules']]
+
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <h2 className="text-xl font-bold text-gray-800 dark:text-gray-100">Import</h2>
+      <div className="flex gap-1 border-b border-gray-200 dark:border-gray-700">
+        {tabs.map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)}
+            className={`px-4 py-2 text-sm font-medium -mb-px border-b-2 transition ${tab === id ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 dark:border-indigo-400' : 'border-transparent text-gray-500 dark:text-gray-400'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'upload' && <UploadTab onDone={() => setTab('pending')} />}
+      {tab === 'pending' && <PendingTab onChange={setPendingCount} />}
+      {tab === 'rules' && <RulesTab />}
+    </div>
+  )
+}
