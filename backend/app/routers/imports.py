@@ -11,7 +11,7 @@ from app.models.category import Category
 from app.models.category_rule import CategoryRule
 from app.models.transaction import Transaction
 from app.models.user import User
-from app.schemas.rule import ResolvePending
+from app.schemas.rule import DeletePending, ResolvePending
 
 router = APIRouter(prefix="/api/import", tags=["import"])
 pending_router = APIRouter(prefix="/api/transactions/pending", tags=["import"])
@@ -133,3 +133,18 @@ def resolve_pending(payload: ResolvePending, db: Session = Depends(get_db),
                 updated += 1
     db.commit()
     return {"updated": updated, "rule_saved": rule_saved}
+
+
+@pending_router.post("/delete")
+def delete_pending(payload: DeletePending, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
+    """Delete pending transactions for the given (description, type) groups.
+    Members can only delete their own. Re-uploading the same file would import them again."""
+    deleted = 0
+    for g in payload.groups:
+        for t in _pending_query(db, user).filter(Transaction.description == g.description).all():
+            if t.type.value == g.type:
+                db.delete(t)
+                deleted += 1
+    db.commit()
+    return {"deleted": deleted}

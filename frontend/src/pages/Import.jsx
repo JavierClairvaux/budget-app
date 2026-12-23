@@ -90,12 +90,36 @@ function PendingTab({ onChange }) {
   const [categories, setCategories] = useState([])
   const [choice, setChoice] = useState({}) // key -> {category_id, remember, pattern}
   const [error, setError] = useState('')
+  const [selected, setSelected] = useState(new Set())
   const key = (g) => `${g.type}|${g.description}`
 
-  const load = () => api.get('/transactions/pending').then((r) => { setGroups(r.data); onChange(r.data.length) })
+  const load = () => api.get('/transactions/pending').then((r) => {
+    setGroups(r.data); onChange(r.data.length)
+    const keys = new Set(r.data.map((g) => `${g.type}|${g.description}`))
+    setSelected((s) => new Set([...s].filter((k) => keys.has(k))))
+  })
   useEffect(() => { load(); api.get('/categories').then((r) => setCategories(r.data)) }, [])
 
   const set = (g, patch) => setChoice((c) => ({ ...c, [key(g)]: { remember: false, pattern: g.suggested_pattern, ...c[key(g)], ...patch } }))
+
+  const toggle = (g) => setSelected((s) => {
+    const n = new Set(s)
+    if (n.has(key(g))) n.delete(key(g)); else n.add(key(g))
+    return n
+  })
+  const allSelected = groups && groups.length > 0 && selected.size === groups.length
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(groups.map(key)))
+
+  const removeSelected = async () => {
+    const chosen = groups.filter((g) => selected.has(key(g)))
+    const rows = chosen.reduce((n, g) => n + g.count, 0)
+    if (!window.confirm(`Delete ${rows} pending transaction${rows === 1 ? '' : 's'} (${chosen.length} merchant${chosen.length === 1 ? '' : 's'})? Uploading the same file again would import them again.`)) return
+    setError('')
+    try {
+      await api.post('/transactions/pending/delete', { groups: chosen.map((g) => ({ description: g.description, type: g.type })) })
+      load()
+    } catch (e) { setError(errMsg(e)) }
+  }
 
   const save = async (g) => {
     const c = choice[key(g)]
@@ -115,12 +139,25 @@ function PendingTab({ onChange }) {
   return (
     <div className="space-y-3">
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+      <div className="flex items-center justify-between gap-3">
+        <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+          <input type="checkbox" checked={allSelected} onChange={toggleAll} className="w-4 h-4" />
+          Select all ({groups.length})
+        </label>
+        <button disabled={selected.size === 0} onClick={removeSelected}
+          className={`${btn} bg-red-600 hover:bg-red-700 text-white`}>
+          Delete selected{selected.size > 0 ? ` (${selected.size})` : ''}
+        </button>
+      </div>
       {groups.map((g) => {
         const c = choice[key(g)] || {}
         return (
           <div key={key(g)} className={`${card} space-y-2`}>
             <div className="flex justify-between gap-3">
-              <p className="font-medium text-sm text-gray-800 dark:text-gray-100">{g.description}</p>
+              <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                <input type="checkbox" checked={selected.has(key(g))} onChange={() => toggle(g)} className="w-4 h-4 shrink-0" />
+                <span className="font-medium text-sm text-gray-800 dark:text-gray-100 truncate">{g.description}</span>
+              </label>
               <p className="text-sm whitespace-nowrap text-gray-600 dark:text-gray-300">
                 {g.count}× · {g.type === 'income' ? '+' : '-'}{fmt(g.total)}
               </p>

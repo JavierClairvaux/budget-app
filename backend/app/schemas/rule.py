@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from app.schemas.category import CategoryOut
 
 
@@ -34,3 +34,12 @@ class ResolvePending(BaseModel):
     category_id: int
     remember: bool = False
     pattern: Optional[str] = None
+
+
+class PendingGroup(BaseModel):
+    description: str
+    type: Literal["expense", "income"]
+
+
+class DeletePending(BaseModel):
+    groups: List[PendingGroup]
