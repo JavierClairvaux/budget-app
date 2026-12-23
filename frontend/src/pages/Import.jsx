@@ -39,7 +39,7 @@ function UploadTab({ onDone }) {
         <input
           type="file" accept=".csv,text/csv"
           onChange={(e) => { setFile(e.target.files[0] || null); setResult(null); setError('') }}
-          className="block w-full text-sm text-gray-600 dark:text-gray-300"
+          className="block w-full text-sm text-gray-700 dark:text-gray-200 cursor-pointer file:cursor-pointer file:mr-3 file:px-4 file:py-2 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-indigo-600 file:text-white hover:file:bg-indigo-700"
         />
         <button disabled={!file || busy} onClick={() => send('preview')} className={primary}>
           {busy ? 'Working…' : 'Preview'}
@@ -68,11 +68,11 @@ function UploadTab({ onDone }) {
             <table className="w-full text-xs text-left">
               <tbody>
                 {result.rows.map((r, i) => (
-                  <tr key={i} className={`border-t border-gray-100 dark:border-gray-700 ${r.status === 'duplicate' || r.status === 'ignored' ? 'opacity-50' : ''}`}>
-                    <td className="py-1.5 pr-2 whitespace-nowrap text-gray-500">{r.date}</td>
+                  <tr key={i} className={`border-t border-gray-100 dark:border-gray-700 ${r.status === 'duplicate' || r.status === 'ignored' ? 'opacity-60' : ''}`}>
+                    <td className="py-1.5 pr-2 whitespace-nowrap text-gray-600 dark:text-gray-300">{r.date}</td>
                     <td className="py-1.5 pr-2 text-gray-800 dark:text-gray-100">{r.description}</td>
-                    <td className="py-1.5 pr-2 whitespace-nowrap text-right">{r.type === 'income' ? '+' : '-'}{fmt(r.amount)}</td>
-                    <td className="py-1.5 whitespace-nowrap text-gray-500">{r.category || r.status}</td>
+                    <td className="py-1.5 pr-2 whitespace-nowrap text-right text-gray-900 dark:text-gray-100">{r.type === 'income' ? '+' : '-'}{fmt(r.amount)}</td>
+                    <td className="py-1.5 whitespace-nowrap text-gray-600 dark:text-gray-300">{r.category || r.status}</td>
                   </tr>
                 ))}
               </tbody>
@@ -186,12 +186,12 @@ function RulesTab() {
         {rules.map((r) => (
           <div key={r.id} className="py-2 flex items-center gap-2 text-sm">
             <span className="flex-1 min-w-0 truncate text-gray-800 dark:text-gray-100">{r.pattern}</span>
-            <span className="text-gray-500 dark:text-gray-400 whitespace-nowrap">{r.kind === 'ignore' ? 'skip on import' : `→ ${r.category?.name ?? '?'}`}</span>
-            <span className="text-xs text-gray-400 w-14 text-right">{r.source}</span>
+            <span className="text-gray-600 dark:text-gray-300 whitespace-nowrap">{r.kind === 'ignore' ? 'skip on import' : `→ ${r.category?.name ?? '?'}`}</span>
+            <span className="text-xs text-gray-500 dark:text-gray-400 w-14 text-right">{r.source}</span>
             {isAdmin && <button onClick={() => run(() => api.delete(`/rules/${r.id}`))} className="text-xs text-red-500 hover:underline">Delete</button>}
           </div>
         ))}
-        {rules.length === 0 && <p className="py-2 text-sm text-gray-500">No rules yet.</p>}
+        {rules.length === 0 && <p className="py-2 text-sm text-gray-600 dark:text-gray-300">No rules yet.</p>}
       </div>
       {isAdmin && (
         <div className="flex flex-wrap gap-2">
