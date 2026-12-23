@@ -2,14 +2,16 @@ from collections import defaultdict
 from typing import List
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db
 from app.importer import Classifier, ImportFormatError, parse_csv
+from app.models.budget import Budget
 from app.models.category import Category
 from app.models.category_rule import CategoryRule
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, TransactionType
 from app.models.user import User
 from app.schemas.rule import DeletePending, ResolvePending
 
@@ -27,6 +29,23 @@ def _existing_hashes(db: Session, hashes: list[str]) -> set[str]:
     return found
 
 
+def _budget_impact(db: Session, added: dict) -> list[dict]:
+    """For each (category, month) this import adds expenses to: the budget (if any) and what is
+    already spent, so the user can see where the rows land."""
+    out = []
+    for (cat, month), (count, total) in sorted(added.items(), key=lambda kv: (kv[0][1], kv[0][0].name)):
+        year, m = month.split("-")
+        spent = (db.query(func.sum(Transaction.amount))
+                 .filter(Transaction.category_id == cat.id, Transaction.type == TransactionType.expense,
+                         extract("year", Transaction.date) == int(year),
+                         extract("month", Transaction.date) == int(m))
+                 .scalar() or 0.0)
+        budget = db.query(Budget).filter(Budget.category_id == cat.id, Budget.month == month).first()
+        out.append({"category": cat.name, "month": month, "rows": count, "added": round(total, 2),
+                    "spent_before": round(spent, 2), "budget": budget.amount if budget else None})
+    return out
+
+
 async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dict:
     raw = await file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
@@ -40,6 +59,8 @@ async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dic
     existing = _existing_hashes(db, [r.import_hash for r in rows])
     counts = {"duplicate": 0, "ignored": 0, "matched": 0, "pending": 0}
     out = []
+    added = {}  # (category, month) -> [rows, total] for new matched expenses
+    pending_total = 0.0
     for r in rows:
         if r.import_hash in existing:
             status, cat = "duplicate", None
@@ -49,6 +70,12 @@ async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dic
             cat = classifier.category_for(r.description, r.type)
             status = "matched" if cat else "pending"
         counts[status] += 1
+        if status == "matched" and r.type == TransactionType.expense:
+            a = added.setdefault((cat, r.date.strftime("%Y-%m")), [0, 0.0])
+            a[0] += 1
+            a[1] += r.amount
+        if status == "pending" and r.type == TransactionType.expense:
+            pending_total += r.amount
         out.append({"line": r.line, "date": r.date, "description": r.description,
                     "amount": r.amount, "type": r.type.value, "status": status,
                     "category": cat.name if cat else None})
@@ -58,9 +85,11 @@ async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dic
                 user_id=user.id, category_id=cat.id if cat else None,
                 pending=cat is None, import_hash=r.import_hash,
             ))
+    impact = _budget_impact(db, {k: tuple(v) for k, v in added.items()})  # before this import is saved
     if save:
         db.commit()
-    return {"saved": save, "total": len(rows), **counts, "errors": errors, "rows": out}
+    return {"saved": save, "total": len(rows), **counts, "errors": errors,
+            "budget_impact": impact, "pending_expense_total": round(pending_total, 2), "rows": out}
 
 
 @router.post("/preview")

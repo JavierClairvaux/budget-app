@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import api from '../api/client'
 import { useAuth } from '../context/AuthContext'
 
@@ -9,6 +10,37 @@ const primary = `${btn} bg-indigo-600 hover:bg-indigo-700 text-white`
 const secondary = `${btn} bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600`
 const fmt = (n) => n.toLocaleString(undefined, { style: 'currency', currency: 'CAD' })
 const errMsg = (e) => e.response?.data?.detail || 'Something went wrong'
+
+function BudgetImpact({ result }) {
+  const impact = result.budget_impact || []
+  if (impact.length === 0 && !result.pending_expense_total) return null
+  return (
+    <div className="rounded-lg bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-700 p-3 space-y-1.5 text-sm">
+      <p className="font-medium text-gray-800 dark:text-gray-100">
+        {result.saved ? 'Added to budgets' : 'Will be added to budgets'}
+      </p>
+      {impact.map((i) => {
+        const after = i.spent_before + i.added
+        const over = i.budget != null && after > i.budget
+        return (
+          <p key={`${i.month}|${i.category}`} className="text-gray-700 dark:text-gray-200">
+            <span className="font-medium">{i.category}</span> ({i.month}): +{fmt(i.added)} from {i.rows} row{i.rows === 1 ? '' : 's'} →{' '}
+            {i.budget == null ? (
+              <span className="text-amber-700 dark:text-amber-300">no budget set for this month (<Link to="/budgets" className="underline">Budgets</Link>)</span>
+            ) : (
+              <span className={over ? 'text-red-600 dark:text-red-400' : ''}>{fmt(after)} of {fmt(i.budget)}{over ? ' — over budget' : ''}</span>
+            )}
+          </p>
+        )
+      })}
+      {result.pending_expense_total > 0 && (
+        <p className="text-gray-600 dark:text-gray-300">
+          {fmt(result.pending_expense_total)} of expenses are still pending and count toward no budget until you pick a category.
+        </p>
+      )}
+    </div>
+  )
+}
 
 function UploadTab({ onDone }) {
   const [file, setFile] = useState(null)
@@ -59,6 +91,7 @@ function UploadTab({ onDone }) {
               {result.errors.map((e) => <li key={e}>{e}</li>)}
             </ul>
           )}
+          <BudgetImpact result={result} />
           {!result.saved && (
             <button disabled={busy || result.matched + result.pending === 0} onClick={() => send('commit')} className={primary}>
               Import {result.matched + result.pending} rows
@@ -91,10 +124,17 @@ function PendingTab({ onChange }) {
   const [choice, setChoice] = useState({}) // key -> {category_id, remember, pattern}
   const [error, setError] = useState('')
   const [selected, setSelected] = useState(new Set())
+  const [budgets, setBudgets] = useState({}) // `${month}|${category_id}` -> budget
   const key = (g) => `${g.type}|${g.description}`
 
   const load = () => api.get('/transactions/pending').then((r) => {
     setGroups(r.data); onChange(r.data.length)
+    const months = [...new Set(r.data.filter((g) => g.type === 'expense').map((g) => g.last_date.slice(0, 7)))]
+    Promise.all(months.map((m) => api.get(`/budgets?month=${m}`).then((b) => b.data))).then((all) => {
+      const map = {}
+      all.flat().forEach((b) => { map[`${b.month}|${b.category.id}`] = b })
+      setBudgets(map)
+    })
     const keys = new Set(r.data.map((g) => `${g.type}|${g.description}`))
     setSelected((s) => new Set([...s].filter((k) => keys.has(k))))
   })
@@ -169,6 +209,18 @@ function PendingTab({ onChange }) {
               </select>
               <button disabled={!c.category_id} onClick={() => save(g)} className={primary}>Save</button>
             </div>
+            {c.category_id && g.type === 'expense' && (() => {
+              const month = g.last_date.slice(0, 7)
+              const b = budgets[`${month}|${c.category_id}`]
+              const name = categories.find((x) => x.id === parseInt(c.category_id))?.name
+              return b ? (
+                <p className="text-xs text-gray-600 dark:text-gray-300">
+                  {name} budget {month}: {fmt(b.spent)} of {fmt(b.amount)} so far; this adds {fmt(g.total)} → {fmt(b.spent + g.total)}
+                </p>
+              ) : (
+                <p className="text-xs text-amber-700 dark:text-amber-300">No {name} budget for {month} — this won&apos;t show on the Budgets page until you add one.</p>
+              )
+            })()}
             {user?.is_admin && (
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
