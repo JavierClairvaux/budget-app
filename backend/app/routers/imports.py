@@ -1,7 +1,7 @@
 from collections import defaultdict
 from typing import List
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 
@@ -46,7 +46,7 @@ def _budget_impact(db: Session, added: dict) -> list[dict]:
     return out
 
 
-async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dict:
+async def _process(file: UploadFile, db: Session, user: User, save: bool, include_possible: bool = False) -> dict:
     raw = await file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="File too large")
@@ -57,15 +57,28 @@ async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dic
 
     classifier = Classifier(db)
     existing = _existing_hashes(db, [r.import_hash for r in rows])
-    counts = {"duplicate": 0, "ignored": 0, "matched": 0, "pending": 0}
+    counts = {"duplicate": 0, "possible_duplicate": 0, "ignored": 0, "matched": 0, "pending": 0}
+    # Manually entered transactions (no import hash) with the same date, amount and type as an
+    # imported row are likely the same purchase. Each manual entry can account for one row.
+    manual = {}
+    if rows:
+        for t in (db.query(Transaction)
+                  .filter(Transaction.import_hash.is_(None),
+                          Transaction.date >= min(r.date for r in rows),
+                          Transaction.date <= max(r.date for r in rows)).all()):
+            manual.setdefault((t.date, round(t.amount, 2), t.type), []).append(t.description)
     out = []
     added = {}  # (category, month) -> [rows, total] for new matched expenses
     pending_total = 0.0
     for r in rows:
+        match = None
         if r.import_hash in existing:
             status, cat = "duplicate", None
         elif classifier.is_ignored(r.description):
             status, cat = "ignored", None
+        elif not include_possible and manual.get((r.date, round(r.amount, 2), r.type)):
+            status, cat = "possible_duplicate", None
+            match = manual[(r.date, round(r.amount, 2), r.type)].pop(0)
         else:
             cat = classifier.category_for(r.description, r.type)
             status = "matched" if cat else "pending"
@@ -78,7 +91,8 @@ async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dic
             pending_total += r.amount
         out.append({"line": r.line, "date": r.date, "description": r.description,
                     "amount": r.amount, "type": r.type.value, "status": status,
-                    "category": cat.name if cat else None})
+                    "category": cat.name if cat else None,
+                    "possible_match": match if status == "possible_duplicate" else None})
         if save and status in ("matched", "pending"):
             db.add(Transaction(
                 amount=r.amount, description=r.description, date=r.date, type=r.type,
@@ -93,15 +107,15 @@ async def _process(file: UploadFile, db: Session, user: User, save: bool) -> dic
 
 
 @router.post("/preview")
-async def preview(file: UploadFile = File(...), db: Session = Depends(get_db),
-                  user: User = Depends(get_current_user)):
-    return await _process(file, db, user, save=False)
+async def preview(file: UploadFile = File(...), include_possible: bool = Query(False),
+                  db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return await _process(file, db, user, save=False, include_possible=include_possible)
 
 
 @router.post("/commit")
-async def commit(file: UploadFile = File(...), db: Session = Depends(get_db),
-                 user: User = Depends(get_current_user)):
-    return await _process(file, db, user, save=True)
+async def commit(file: UploadFile = File(...), include_possible: bool = Query(False),
+                 db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return await _process(file, db, user, save=True, include_possible=include_possible)
 
 
 def _pending_query(db: Session, user: User):
@@ -168,12 +182,35 @@ def resolve_pending(payload: ResolvePending, db: Session = Depends(get_db),
 def delete_pending(payload: DeletePending, db: Session = Depends(get_db),
                    user: User = Depends(get_current_user)):
     """Delete pending transactions for the given (description, type) groups.
-    Members can only delete their own. Re-uploading the same file would import them again."""
+    Members can only delete their own. A group with `skip_pattern` (admin only) also creates a
+    skip-on-import rule and deletes any other pending rows that rule covers.
+    Without a skip rule, uploading the same file again imports the rows again."""
+    if any(g.skip_pattern for g in payload.groups) and not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only admins can add skip rules")
+    patterns = []
+    for g in payload.groups:
+        if g.skip_pattern:
+            p = g.skip_pattern.strip().upper()
+            if len(p) < 3:
+                raise HTTPException(status_code=400, detail="Skip pattern too short")
+            patterns.append(p)
+
     deleted = 0
     for g in payload.groups:
         for t in _pending_query(db, user).filter(Transaction.description == g.description).all():
             if t.type.value == g.type:
                 db.delete(t)
                 deleted += 1
+    db.flush()
+
+    created = 0
+    for p in dict.fromkeys(patterns):
+        if not db.query(CategoryRule).filter_by(pattern=p, kind="ignore").first():
+            db.add(CategoryRule(pattern=p, kind="ignore", source="manual", created_by_id=user.id))
+            created += 1
+        for t in _pending_query(db, user).all():  # sweep other pending rows the new rule covers
+            if p in t.description.upper():
+                db.delete(t)
+                deleted += 1
     db.commit()
-    return {"deleted": deleted}
+    return {"deleted": deleted, "skip_rules_created": created}

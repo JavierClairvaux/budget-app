@@ -39,6 +39,7 @@ class ResolvePending(BaseModel):
 class PendingGroup(BaseModel):
     description: str
     type: Literal["expense", "income"]
+    skip_pattern: Optional[str] = None  # admin only: also skip matching rows on future imports
 
 
 class DeletePending(BaseModel):

@@ -48,13 +48,14 @@ function UploadTab({ onDone }) {
   const [result, setResult] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [includePossible, setIncludePossible] = useState(false)
 
-  const send = async (path) => {
+  const send = async (path, include = includePossible) => {
     setBusy(true); setError('')
     try {
       const fd = new FormData()
       fd.append('file', file)
-      const r = await api.post(`/import/${path}`, fd)
+      const r = await api.post(`/import/${path}?include_possible=${include}`, fd)
       setResult(r.data)
       if (path === 'commit') onDone()
     } catch (e) {
@@ -71,7 +72,7 @@ function UploadTab({ onDone }) {
         </p>
         <input
           type="file" accept=".csv,text/csv"
-          onChange={(e) => { setFile(e.target.files[0] || null); setResult(null); setError('') }}
+          onChange={(e) => { setFile(e.target.files[0] || null); setResult(null); setError(''); setIncludePossible(false) }}
           className="block w-full text-sm text-gray-700 dark:text-gray-200 cursor-pointer file:cursor-pointer file:mr-3 file:px-4 file:py-2 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-indigo-600 file:text-white hover:file:bg-indigo-700"
         />
         <button disabled={!file || busy} onClick={() => send('preview')} className={primary}>
@@ -86,7 +87,18 @@ function UploadTab({ onDone }) {
             {result.saved ? 'Imported' : 'Preview'}: {result.total} rows —{' '}
             {result.matched} categorized, {result.pending} need a category,{' '}
             {result.duplicate} already imported, {result.ignored} skipped
+            {result.possible_duplicate > 0 && `, ${result.possible_duplicate} possible duplicates held back`}
           </p>
+          {(result.possible_duplicate > 0 || includePossible) && !result.saved && (
+            <label className="flex items-start gap-2 text-sm text-amber-800 dark:text-amber-200 cursor-pointer">
+              <input type="checkbox" checked={includePossible} className="mt-0.5 w-4 h-4"
+                onChange={(e) => { setIncludePossible(e.target.checked); send('preview', e.target.checked) }} />
+              <span>
+                Import the possible duplicates too. These rows have the same date and amount as a transaction
+                you entered by hand, so they are skipped unless you tick this.
+              </span>
+            </label>
+          )}
           {result.errors.length > 0 && (
             <ul className="text-xs text-red-600 dark:text-red-400 list-disc pl-5">
               {result.errors.map((e) => <li key={e}>{e}</li>)}
@@ -102,11 +114,13 @@ function UploadTab({ onDone }) {
             <table className="w-full text-xs text-left">
               <tbody>
                 {result.rows.map((r, i) => (
-                  <tr key={i} className={`border-t border-gray-100 dark:border-gray-700 ${r.status === 'duplicate' || r.status === 'ignored' ? 'opacity-60' : ''}`}>
+                  <tr key={i} className={`border-t border-gray-100 dark:border-gray-700 ${['duplicate', 'ignored', 'possible_duplicate'].includes(r.status) ? 'opacity-60' : ''}`}>
                     <td className="py-1.5 pr-2 whitespace-nowrap text-gray-600 dark:text-gray-300">{r.date}</td>
                     <td className="py-1.5 pr-2 text-gray-800 dark:text-gray-100">{r.description}</td>
                     <td className="py-1.5 pr-2 whitespace-nowrap text-right text-gray-900 dark:text-gray-100">{r.type === 'income' ? '+' : '-'}{fmt(r.amount)}</td>
-                    <td className="py-1.5 whitespace-nowrap text-gray-600 dark:text-gray-300">{r.category || r.status}</td>
+                    <td className="py-1.5 text-gray-600 dark:text-gray-300">
+                      {r.status === 'possible_duplicate' ? `possible duplicate of "${r.possible_match}"` : (r.category || r.status)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -125,6 +139,7 @@ function PendingTab({ onChange }) {
   const [choice, setChoice] = useState({}) // key -> {category_id, remember, pattern}
   const [error, setError] = useState('')
   const [selected, setSelected] = useState(new Set())
+  const [alsoSkip, setAlsoSkip] = useState(false)
   const [budgets, setBudgets] = useState({}) // `${month}|${category_id}` -> budget
   const key = (g) => `${g.type}|${g.description}`
 
@@ -151,16 +166,22 @@ function PendingTab({ onChange }) {
   const allSelected = groups && groups.length > 0 && selected.size === groups.length
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(groups.map(key)))
 
-  const removeSelected = async () => {
-    const chosen = groups.filter((g) => selected.has(key(g)))
+  const removeGroups = async (chosen, skip) => {
     const rows = chosen.reduce((n, g) => n + g.count, 0)
-    if (!window.confirm(`Delete ${rows} pending transaction${rows === 1 ? '' : 's'} (${chosen.length} merchant${chosen.length === 1 ? '' : 's'})? Uploading the same file again would import them again.`)) return
+    const what = `${rows} pending transaction${rows === 1 ? '' : 's'} (${chosen.length} merchant${chosen.length === 1 ? '' : 's'})`
+    const msg = skip
+      ? `Delete ${what} and skip these merchants in future imports? You can remove the skip rules in the Rules tab.`
+      : `Delete ${what}? Uploading the same file again would import them again.`
+    if (!window.confirm(msg)) return
     setError('')
     try {
-      await api.post('/transactions/pending/delete', { groups: chosen.map((g) => ({ description: g.description, type: g.type })) })
+      await api.post('/transactions/pending/delete', {
+        groups: chosen.map((g) => ({ description: g.description, type: g.type, skip_pattern: skip ? g.suggested_pattern : null })),
+      })
       load()
     } catch (e) { setError(errMsg(e)) }
   }
+  const removeSelected = () => removeGroups(groups.filter((g) => selected.has(key(g))), user?.is_admin && alsoSkip)
 
   const save = async (g) => {
     const c = choice[key(g)]
@@ -185,6 +206,12 @@ function PendingTab({ onChange }) {
           <input type="checkbox" checked={allSelected} onChange={toggleAll} className="w-4 h-4" />
           Select all ({groups.length})
         </label>
+        {user?.is_admin && (
+          <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200 cursor-pointer ml-auto">
+            <input type="checkbox" checked={alsoSkip} onChange={(e) => setAlsoSkip(e.target.checked)} className="w-4 h-4" />
+            Also skip in future imports
+          </label>
+        )}
         <button disabled={selected.size === 0} onClick={removeSelected}
           className={`${btn} bg-red-600 hover:bg-red-700 text-white`}>
           Delete selected{selected.size > 0 ? ` (${selected.size})` : ''}
@@ -210,6 +237,9 @@ function PendingTab({ onChange }) {
                 placeholder="Type to find a category…" className="flex-1 min-w-40"
               />
               <button disabled={!c.category_id} onClick={() => save(g)} className={primary}>Save</button>
+              {user?.is_admin && (
+                <button onClick={() => removeGroups([g], true)} className={secondary} title="Delete these rows and skip this merchant on future imports">Skip</button>
+              )}
             </div>
             {c.category_id && g.type === 'expense' && (() => {
               const month = g.last_date.slice(0, 7)
@@ -246,14 +276,20 @@ function RulesTab() {
   const { user } = useAuth()
   const [rules, setRules] = useState([])
   const [categories, setCategories] = useState([])
-  const [form, setForm] = useState({ pattern: '', category_id: '' })
+  const [form, setForm] = useState({ pattern: '', category_id: '', skip: false })
   const [msg, setMsg] = useState('')
   const load = () => api.get('/rules').then((r) => setRules(r.data))
   useEffect(() => { load(); api.get('/categories').then((r) => setCategories(r.data)) }, [])
   const isAdmin = user?.is_admin
 
   const run = async (fn) => { setMsg(''); try { await fn() } catch (e) { setMsg(errMsg(e)) } load() }
-  const add = (e) => { e.preventDefault(); run(async () => { await api.post('/rules', { pattern: form.pattern, category_id: parseInt(form.category_id) }); setForm({ pattern: '', category_id: '' }) }) }
+  const add = (e) => {
+    e.preventDefault()
+    run(async () => {
+      await api.post('/rules', form.skip ? { pattern: form.pattern, kind: 'ignore' } : { pattern: form.pattern, category_id: parseInt(form.category_id) })
+      setForm({ pattern: '', category_id: '', skip: false })
+    })
+  }
   const reset = (scope, label) => {
     if (!window.confirm(label)) return
     run(async () => { const r = await api.post('/rules/reset', { scope }); setMsg(`Removed ${r.data.deleted}, added ${r.data.created}`) })
@@ -265,12 +301,18 @@ function RulesTab() {
         <form onSubmit={add} className={`${card} flex flex-wrap gap-2`}>
           <input required minLength={3} value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })}
             placeholder="Text to match, e.g. SAVE ON FOODS" className={`${inputCls} flex-1 min-w-40`} />
-          <CategoryCombobox
-            categories={categories} value={form.category_id}
-            onChange={(id) => setForm({ ...form, category_id: id })}
-            placeholder="Type to find a category…" className="w-full sm:w-56"
-          />
-          <button disabled={!form.category_id} className={primary}>Add rule</button>
+          {!form.skip && (
+            <CategoryCombobox
+              categories={categories} value={form.category_id}
+              onChange={(id) => setForm({ ...form, category_id: id })}
+              placeholder="Type to find a category…" className="w-full sm:w-56"
+            />
+          )}
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+            <input type="checkbox" checked={form.skip} onChange={(e) => setForm({ ...form, skip: e.target.checked })} className="w-4 h-4" />
+            Skip on import
+          </label>
+          <button disabled={!form.skip && !form.category_id} className={primary}>Add rule</button>
         </form>
       )}
       {msg && <p className="text-sm text-gray-600 dark:text-gray-300">{msg}</p>}
