@@ -138,26 +138,26 @@ class Classifier:
 # (pattern, candidate category names - first one that exists wins)
 PRESETS = [
     ("SAVE ON FOODS", ["Groceries", "Grocery"]), ("SAFEWAY", ["Groceries", "Grocery"]),
-    ("COSTCO", ["Groceries", "Grocery"]), ("SUPERSTORE", ["Groceries", "Grocery"]),
+    ("COSTCO", ["Costco", "Groceries", "Grocery"]), ("SUPERSTORE", ["Groceries", "Grocery"]),
     ("LOBLAWS", ["Groceries", "Grocery"]), ("NO FRILLS", ["Groceries", "Grocery"]),
     ("FRESHCO", ["Groceries", "Grocery"]), ("WALMART", ["Groceries", "Grocery", "Shopping"]),
     ("T&T", ["Groceries", "Grocery"]), ("THRIFTY FOODS", ["Groceries", "Grocery"]),
-    ("DOLLARAMA", ["Household", "Shopping"]),
-    ("STARBUCKS", ["Dining", "Restaurants", "Eating Out"]), ("TIM HORTONS", ["Dining", "Restaurants", "Eating Out"]),
-    ("MCDONALD", ["Dining", "Restaurants", "Eating Out"]), ("A&W", ["Dining", "Restaurants", "Eating Out"]),
-    ("SUBWAY", ["Dining", "Restaurants", "Eating Out"]), ("DOORDASH", ["Dining", "Restaurants", "Eating Out"]),
-    ("SKIPTHEDISHES", ["Dining", "Restaurants", "Eating Out"]), ("UBER EATS", ["Dining", "Restaurants", "Eating Out"]),
+    ("DOLLARAMA", ["Household", "Shopping", "House Needs"]),
+    ("STARBUCKS", ["Dining", "Restaurants", "Eating Out", "Going Out"]), ("TIM HORTONS", ["Dining", "Restaurants", "Eating Out", "Going Out"]),
+    ("MCDONALD", ["Dining", "Restaurants", "Eating Out", "Going Out"]), ("A&W", ["Dining", "Restaurants", "Eating Out", "Going Out"]),
+    ("SUBWAY", ["Dining", "Restaurants", "Eating Out", "Going Out"]), ("DOORDASH", ["Dining", "Restaurants", "Eating Out", "Going Out"]),
+    ("SKIPTHEDISHES", ["Dining", "Restaurants", "Eating Out", "Going Out"]), ("UBER EATS", ["Dining", "Restaurants", "Eating Out", "Going Out"]),
     ("COMPASS", ["Transport", "Transportation", "Transit"]), ("TRANSLINK", ["Transport", "Transportation", "Transit"]),
     ("PETRO-CANADA", ["Transport", "Transportation", "Gas", "Fuel"]), ("SHELL", ["Transport", "Transportation", "Gas", "Fuel"]),
     ("CHEVRON", ["Transport", "Transportation", "Gas", "Fuel"]), ("ESSO", ["Transport", "Transportation", "Gas", "Fuel"]),
     ("PARKING", ["Transport", "Transportation"]),
-    ("ICBC", ["Insurance", "Car Insurance", "Auto"]), ("EQUITABLE LIFE", ["Insurance"]),
+    ("ICBC", ["Insurance", "Car Insurance", "Auto"]), ("EQUITABLE LIFE", ["Insurance", "Life Insurance"]),
     ("BLUE CROSS", ["Health", "Medical"]), ("SHOPPERS DRUG MART", ["Health", "Medical"]),
     ("LONDON DRUGS", ["Health", "Medical", "Shopping"]), ("PHARMASAVE", ["Health", "Medical"]),
     ("BC HYDRO", ["Utilities", "Bills"]), ("FORTISBC", ["Utilities", "Bills"]),
-    ("TELUS", ["Utilities", "Bills", "Phone"]), ("SHAW", ["Utilities", "Bills", "Internet"]),
-    ("ROGERS", ["Utilities", "Bills", "Phone"]), ("FIDO", ["Utilities", "Bills", "Phone"]),
-    ("KOODO", ["Utilities", "Bills", "Phone"]),
+    ("TELUS", ["Utilities", "Bills", "Phone", "Cell Phone"]), ("SHAW", ["Utilities", "Bills", "Internet"]),
+    ("ROGERS", ["Utilities", "Bills", "Phone", "Cell Phone"]), ("FIDO", ["Utilities", "Bills", "Phone", "Cell Phone"]),
+    ("KOODO", ["Utilities", "Bills", "Phone", "Cell Phone"]),
     ("NETFLIX", ["Subscriptions", "Entertainment"]), ("SPOTIFY", ["Subscriptions", "Entertainment"]),
     ("DISNEY", ["Subscriptions", "Entertainment"]),
     ("OVERDRAFT INTEREST", ["Bank Fees", "Fees", "Banking"]), ("MONTHLY FEE", ["Bank Fees", "Fees", "Banking"]),
@@ -178,7 +178,8 @@ def seed_ignore_defaults(db: Session) -> int:
 
 def seed_presets(db: Session) -> int:
     """Create preset rules for categories that exist. Never overwrites an existing pattern."""
-    by_name = {c.name.lower(): c for c in db.query(Category).all()}
+    # Names are compared trimmed and case-insensitively ("Groceries " matches "Groceries")
+    by_name = {" ".join(c.name.split()).lower(): c for c in db.query(Category).all()}
     n = 0
     for pattern, names in PRESETS:
         cat = next((by_name[x.lower()] for x in names if x.lower() in by_name), None)
