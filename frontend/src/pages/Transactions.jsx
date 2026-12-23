@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { PlusIcon, TrashIcon } from '@heroicons/react/24/outline'
 import api from '../api/client'
 import { useAuth } from '../context/AuthContext'
+import CategoryCombobox from '../components/CategoryCombobox'
 
 const currentMonth = () => {
   const d = new Date()
@@ -71,15 +72,11 @@ export default function Transactions() {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <select
-          value={filterCat} onChange={(e) => setFilterCat(e.target.value)}
-          aria-label="Filter by category"
-          className="border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        >
-          <option value="">All categories</option>
-          <option value="none">Uncategorized</option>
-          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+        <CategoryCombobox
+          categories={categories} value={filterCat} onChange={setFilterCat}
+          allLabel="All categories" extra={[{ id: 'none', name: 'Uncategorized' }]}
+          placeholder="Type to find a category…" className="w-full sm:w-64"
+        />
         <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
           <input type="checkbox" checked={allMonths} onChange={(e) => setAllMonths(e.target.checked)} className="w-4 h-4" />
           All months
@@ -118,10 +115,11 @@ export default function Transactions() {
           </div>
           <div>
             <label className={labelCls}>Category</label>
-            <select value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} className={inputCls}>
-              <option value="">None</option>
-              {categories.filter((c) => (c.type || 'expense') === form.type).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <CategoryCombobox
+              categories={categories.filter((c) => (c.type || 'expense') === form.type)}
+              value={form.category_id} onChange={(id) => setForm({ ...form, category_id: id })}
+              allLabel="None" placeholder="Type to find a category…"
+            />
           </div>
           <div className="col-span-1 sm:col-span-2 flex justify-end gap-2">
             <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition">Cancel</button>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../api/client'
 import { useAuth } from '../context/AuthContext'
+import CategoryCombobox from '../components/CategoryCombobox'
 
 const card = 'bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm p-4'
 const inputCls = 'border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500'
@@ -203,10 +204,11 @@ function PendingTab({ onChange }) {
               </p>
             </div>
             <div className="flex flex-wrap gap-2 items-center">
-              <select value={c.category_id || ''} onChange={(e) => set(g, { category_id: e.target.value })} className={`${inputCls} flex-1 min-w-40`}>
-                <option value="">Choose category…</option>
-                {categories.filter((x) => x.type === g.type).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-              </select>
+              <CategoryCombobox
+                categories={categories.filter((x) => x.type === g.type)}
+                value={c.category_id || ''} onChange={(id) => set(g, { category_id: id })}
+                placeholder="Type to find a category…" className="flex-1 min-w-40"
+              />
               <button disabled={!c.category_id} onClick={() => save(g)} className={primary}>Save</button>
             </div>
             {c.category_id && g.type === 'expense' && (() => {
@@ -263,11 +265,12 @@ function RulesTab() {
         <form onSubmit={add} className={`${card} flex flex-wrap gap-2`}>
           <input required minLength={3} value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })}
             placeholder="Text to match, e.g. SAVE ON FOODS" className={`${inputCls} flex-1 min-w-40`} />
-          <select required value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })} className={inputCls}>
-            <option value="">Category…</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <button className={primary}>Add rule</button>
+          <CategoryCombobox
+            categories={categories} value={form.category_id}
+            onChange={(id) => setForm({ ...form, category_id: id })}
+            placeholder="Type to find a category…" className="w-full sm:w-56"
+          />
+          <button disabled={!form.category_id} className={primary}>Add rule</button>
         </form>
       )}
       {msg && <p className="text-sm text-gray-600 dark:text-gray-300">{msg}</p>}
