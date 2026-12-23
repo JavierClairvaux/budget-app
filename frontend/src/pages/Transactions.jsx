@@ -16,6 +16,8 @@ export default function Transactions() {
   const [transactions, setTransactions] = useState([])
   const [categories, setCategories] = useState([])
   const [month, setMonth] = useState(currentMonth())
+  const [allMonths, setAllMonths] = useState(false)
+  const [filterCat, setFilterCat] = useState('') // '' = all, 'none' = uncategorized, else category id
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({
     description: '', amount: '', date: new Date().toISOString().slice(0, 10),
@@ -23,10 +25,14 @@ export default function Transactions() {
   })
 
   const load = () => {
-    api.get(`/transactions?month=${month}`).then((r) => setTransactions(r.data))
+    const params = new URLSearchParams()
+    if (!allMonths) params.set('month', month)
+    if (filterCat === 'none') params.set('uncategorized', 'true')
+    else if (filterCat) params.set('category_id', filterCat)
+    api.get(`/transactions?${params}`).then((r) => setTransactions(r.data))
   }
 
-  useEffect(() => { load() }, [month])
+  useEffect(() => { load() }, [month, allMonths, filterCat])
   useEffect(() => { api.get('/categories').then((r) => setCategories(r.data)) }, [])
 
   const submit = async (e) => {
@@ -62,6 +68,31 @@ export default function Transactions() {
             <PlusIcon className="w-4 h-4" /> Add
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <select
+          value={filterCat} onChange={(e) => setFilterCat(e.target.value)}
+          aria-label="Filter by category"
+          className="border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="">All categories</option>
+          <option value="none">Uncategorized</option>
+          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+          <input type="checkbox" checked={allMonths} onChange={(e) => setAllMonths(e.target.checked)} className="w-4 h-4" />
+          All months
+        </label>
+        {transactions.length > 0 && (
+          <p className="text-sm text-gray-600 dark:text-gray-300 ml-auto">
+            {transactions.length} transaction{transactions.length === 1 ? '' : 's'} ·{' '}
+            {(() => {
+              const net = transactions.reduce((n, t) => n + (t.type === 'income' ? t.amount : -t.amount), 0)
+              return `${net < 0 ? '-' : '+'}$${Math.abs(net).toFixed(2)}`
+            })()}
+          </p>
+        )}
       </div>
 
       {showForm && (
@@ -101,7 +132,7 @@ export default function Transactions() {
 
       {transactions.length === 0 ? (
         <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm">
-          <p className="text-gray-400 text-sm text-center py-10">No transactions for this month</p>
+          <p className="text-gray-400 text-sm text-center py-10">{filterCat || allMonths ? 'No transactions match these filters' : 'No transactions for this month'}</p>
         </div>
       ) : (
         <>

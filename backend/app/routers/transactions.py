@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 def list_transactions(
     month: Optional[str] = Query(None, description="Filter by month, e.g. 2024-01"),
     category_id: Optional[int] = None,
+    uncategorized: bool = Query(False, description="Only transactions with no category"),
     user_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -29,6 +30,8 @@ def list_transactions(
         )
     if category_id:
         q = q.filter(Transaction.category_id == category_id)
+    if uncategorized:
+        q = q.filter(Transaction.category_id.is_(None))
     if user_id:
         q = q.filter(Transaction.user_id == user_id)
     return q.order_by(Transaction.date.desc()).all()
