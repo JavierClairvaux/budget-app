@@ -14,21 +14,13 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.cleaning import DEFAULT_IGNORE, clean_description, mask_accounts  # noqa: F401
 from app.models.category import Category
 from app.models.category_rule import CategoryRule
 from app.models.transaction import TransactionType
 
 REQUIRED_COLUMNS = ["transaction date", "description 1", "cad$"]
 
-ACCT_PATTERNS = [
-    re.compile(r"\d{5}-\d{3,}"),                 # transit-institution / transit-account
-    re.compile(r"(?<![\d.])\d{6,}(?!\d|\.\d)"),  # other long digit runs (not decimal amounts)
-]
-PURCHASE_PREFIX = re.compile(r"^(?:CONTACTLESS\s+)?INTERAC\s+PURCHASE\s*-?\s*", re.I)
-ETRANSFER_PREFIX = re.compile(
-    r"^(?:INTERAC\s*)?E-?TRANSFER\s*(?:(?:SENT|RECEIVED|REQUEST\w*|AUTODEPOSIT|FULFILL\w*|CANCEL\w*)\b\s*)*",
-    re.I,
-)
 DATE_FORMATS = ("%m/%d/%Y", "%Y-%m-%d", "%d/%m/%Y")
 
 
@@ -44,30 +36,6 @@ class ParsedRow:
     type: TransactionType
     description: str       # cleaned, safe to store
     import_hash: str
-
-
-def mask_accounts(text: str) -> str:
-    for p in ACCT_PATTERNS:
-        text = p.sub("", text)
-    return text
-
-
-def clean_description(desc1: str, desc2: str = "") -> str:
-    text = mask_accounts(" ".join(x.strip() for x in (desc1, desc2) if x and x.strip()))
-    text = " ".join(text.split())
-
-    m = ETRANSFER_PREFIX.match(text)
-    if m:
-        label = " ".join(m.group(0).upper().split()) or "E-TRANSFER"
-        label = label.replace("INTERAC ", "")
-        first = next((t for t in text[m.end():].split() if re.fullmatch(r"[A-Za-z'-]+", t)), "")
-        return f"{label} {first.title()}".strip()
-
-    stripped = PURCHASE_PREFIX.sub("", text)
-    # drop store/terminal numbers ("#1234", "-5678", "4506"); words like "6TH" stay
-    stripped = re.sub(r"[-#]?\b\d+\b", " ", stripped)
-    cleaned = " ".join(t for t in stripped.split() if t not in {"-", "#", "*"})
-    return (cleaned or " ".join(text.split()) or "UNKNOWN")[:200]
 
 
 def _parse_date(s: str) -> Optional[date]:
@@ -196,7 +164,6 @@ PRESETS = [
     ("PAYROLL", ["Salary", "Income", "Paycheque", "Paycheck"]),
     ("FED-PROV/TERR", ["Government", "Benefits", "Government Benefits", "Income"]),
 ]
-DEFAULT_IGNORE = ["ONLINE TRANSFER TO DEPOSIT ACCOUNT", "ONLINE BANKING TRANSFER"]
 
 
 def seed_ignore_defaults(db: Session) -> int:
